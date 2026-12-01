@@ -22,10 +22,16 @@ export function LoginForm() {
   const rateLimit = useOtpRateLimit();
   const apiError = mutation.error instanceof ApiRequestError ? mutation.error : undefined;
   const invalidCredentials = apiError?.kind === 'invalid_credentials' ? apiError.message : undefined;
+<<<<<<< HEAD
   const generalError =
     apiError && apiError.kind !== 'invalid_credentials' && apiError.kind !== 'rate_limited'
       ? apiError.message
       : undefined;
+=======
+  const generalError = apiError
+    ? apiError.kind !== 'invalid_credentials' ? apiError.message : undefined
+    : mutation.error ? 'Sign-in could not be completed. Please try again.' : undefined;
+>>>>>>> d63c5c65330991703f4b9416535984e7a1902474
   const [remember, setRemember] = useState(true);
   const [channel, setChannel] = useState<AuthChannel>('email');
 
