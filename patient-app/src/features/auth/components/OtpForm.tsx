@@ -9,7 +9,9 @@ import { FormTextInput } from '@/components/ui/FormTextInput';
 import { getOtpDestination, resendOtp } from '../api/auth.api';
 import { useAuth } from '../auth.context';
 import { useVerifyOtp } from '../hooks/useVerifyOtp';
+import { useOtpRateLimit } from '../hooks/useOtpRateLimit';
 import { otpSchema, type OtpFormValues } from '../schemas/otp.schema';
+import { OtpRateLimitBanner } from './OtpRateLimitBanner';
 
 function formatAustralianMobile(input: string): string {
   const digits = input.replace(/\D/g, '').slice(0, 10);
@@ -24,6 +26,7 @@ export function OtpForm() {
   const pendingOtp = state.pendingOtp;
   const currentChannel = pendingOtp?.channel ?? 'email';
   const mutation = useVerifyOtp();
+  const rateLimit = useOtpRateLimit();
   const inputRef = useRef<TextInput>(null);
   const [submittedCode, setSubmittedCode] = useState<string | undefined>();
   const { control, handleSubmit } = useForm<OtpFormValues>({ resolver: zodResolver(otpSchema), defaultValues: { code: '' } });
@@ -65,6 +68,7 @@ export function OtpForm() {
       },
       onError: (err) => {
         console.error('[VerifyOtp] Error verifying OTP:', err);
+        rateLimit.applyRateLimitError(err);
         setSubmittedCode(undefined);
       },
     });
@@ -105,7 +109,9 @@ export function OtpForm() {
       setStatusMessage(`Verification code sent via SMS to ${clean}`);
       setCooldown(30);
     } catch (err: any) {
-      setMobileError(err?.message || 'Failed to send SMS. Please verify the number.');
+      if (!rateLimit.applyRateLimitError(err)) {
+        setMobileError(err?.message || 'Failed to send SMS. Please verify the number.');
+      }
     } finally {
       setIsSendingSms(false);
     }
@@ -113,7 +119,7 @@ export function OtpForm() {
 
   // 1. Resend on the current channel (Resend Email / Resend SMS)
   const handleResendCurrent = async () => {
-    if (isResending || cooldown > 0 || !pendingOtp?.otpSessionId) return;
+    if (isResending || cooldown > 0 || rateLimit.isLocked || !pendingOtp?.otpSessionId) return;
     setIsResending(true);
     setActionError(null);
     setStatusMessage(null);
@@ -132,7 +138,9 @@ export function OtpForm() {
       );
       setCooldown(30);
     } catch (err: any) {
-      setActionError(err?.message || 'Failed to resend code. Please try again.');
+      if (!rateLimit.applyRateLimitError(err)) {
+        setActionError(err?.message || 'Failed to resend code. Please try again.');
+      }
     } finally {
       setIsResending(false);
     }
@@ -140,7 +148,7 @@ export function OtpForm() {
 
   // 2. Switch Channel (Send OTP on SMS / Send OTP on Mail)
   const handleSwitchChannel = async () => {
-    if (isSwitching || cooldown > 0 || !pendingOtp?.otpSessionId) return;
+    if (isSwitching || cooldown > 0 || rateLimit.isLocked || !pendingOtp?.otpSessionId) return;
     const nextChannel: 'email' | 'sms' = currentChannel === 'sms' ? 'email' : 'sms';
 
     setIsSwitching(true);
@@ -201,7 +209,9 @@ export function OtpForm() {
       );
       setCooldown(30);
     } catch (err: any) {
-      setActionError(err?.message || 'Failed to switch channel. Please try again.');
+      if (!rateLimit.applyRateLimitError(err)) {
+        setActionError(err?.message || 'Failed to switch channel. Please try again.');
+      }
     } finally {
       setIsSwitching(false);
     }
@@ -211,6 +221,13 @@ export function OtpForm() {
 
   return (
     <View style={styles.form}>
+      <OtpRateLimitBanner
+        isLocked={rateLimit.isLocked}
+        isBlocked={rateLimit.isBlocked}
+        secondsRemaining={rateLimit.secondsRemaining}
+        message={rateLimit.message}
+      />
+
       {/* If user requested SMS but no phone number exists in DB, prompt them here */}
       {showPhonePrompt ? (
         <View style={styles.phonePromptBox}>
@@ -250,6 +267,7 @@ export function OtpForm() {
           />
           <Button
             label={isSendingSms ? 'Sending SMS…' : 'Send Code via SMS'}
+            disabled={rateLimit.isLocked}
             loading={isSendingSms}
             onPress={handleSavePhoneAndSend}
           />
@@ -292,23 +310,23 @@ export function OtpForm() {
       />
 
       {statusMessage ? <Text style={styles.statusSuccess}>{statusMessage}</Text> : null}
-      {actionError ? <ErrorMessage message={actionError} /> : null}
-      <ErrorMessage message={mutation.error instanceof Error ? mutation.error.message : undefined} />
+      {actionError && !rateLimit.isLocked ? <ErrorMessage message={actionError} /> : null}
+      <ErrorMessage message={!rateLimit.isLocked && mutation.error instanceof Error ? mutation.error.message : undefined} />
 
-      <Button label="Continue" loading={mutation.isPending} onPress={onSubmit} />
+      <Button label="Continue" disabled={rateLimit.isBlocked} loading={mutation.isPending} onPress={onSubmit} />
 
       {/* ── Secondary Actions: Resend & Switch Channel ── */}
       <View style={styles.actionsContainer}>
         {/* Action 1: Resend Mail / Resend SMS */}
         <Pressable
-          disabled={isResending || cooldown > 0}
+          disabled={isResending || cooldown > 0 || rateLimit.isLocked}
           onPress={handleResendCurrent}
           style={({ pressed }) => [styles.actionButton, pressed && styles.actionPressed]}
         >
           {isResending ? (
             <ActivityIndicator size="small" color="#0e3017" />
           ) : (
-            <Text style={[styles.actionText, cooldown > 0 && styles.actionDisabled]}>
+            <Text style={[styles.actionText, (cooldown > 0 || rateLimit.isLocked) && styles.actionDisabled]}>
               {currentChannel === 'sms' ? 'Resend SMS' : 'Resend Email'}
               {cooldown > 0 ? ` (${cooldown}s)` : ''}
             </Text>
@@ -319,14 +337,14 @@ export function OtpForm() {
 
         {/* Action 2: Send OTP on SMS / Send OTP on Mail */}
         <Pressable
-          disabled={isSwitching || cooldown > 0}
+          disabled={isSwitching || cooldown > 0 || rateLimit.isLocked}
           onPress={handleSwitchChannel}
           style={({ pressed }) => [styles.actionButton, pressed && styles.actionPressed]}
         >
           {isSwitching ? (
             <ActivityIndicator size="small" color="#0e3017" />
           ) : (
-            <Text style={[styles.actionTextSecondary, cooldown > 0 && styles.actionDisabled]}>
+            <Text style={[styles.actionTextSecondary, (cooldown > 0 || rateLimit.isLocked) && styles.actionDisabled]}>
               {currentChannel === 'sms' ? 'Send OTP on Mail' : 'Send OTP on SMS'}
             </Text>
           )}

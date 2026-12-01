@@ -3,13 +3,15 @@ import { ActivityIndicator, Pressable, StyleSheet, Text } from 'react-native';
 type Props = {
   label: string;
   loading?: boolean;
+  disabled?: boolean;
   onPress: () => void;
   variant?: 'primary' | 'lime';
 };
 
-export function Button({ label, loading = false, onPress, variant = 'primary' }: Props) {
+export function Button({ label, loading = false, disabled = false, onPress, variant = 'primary' }: Props) {
+  const isDisabled = loading || disabled;
   return (
-    <Pressable disabled={loading} onPress={onPress} style={({ pressed }) => [styles.button, variant === 'lime' && styles.lime, pressed && styles.pressed, loading && styles.disabled]}>
+    <Pressable disabled={isDisabled} onPress={onPress} style={({ pressed }) => [styles.button, variant === 'lime' && styles.lime, pressed && !isDisabled && styles.pressed, isDisabled && styles.disabled]}>
       {loading ? <ActivityIndicator color="#ffffff" /> : <Text style={styles.text}>{label}</Text>}
     </Pressable>
   );

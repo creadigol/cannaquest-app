@@ -3,9 +3,12 @@ import { isAxiosError } from 'axios';
 export type ApiErrorKind =
   | 'validation'
   | 'invalid_credentials'
+  | 'rate_limited'
   | 'network'
   | 'server'
   | 'unknown';
+
+export type RateLimitErrorType = 'OTP_COOLDOWN' | 'OTP_BLOCKED';
 
 export class ApiRequestError extends Error {
   readonly kind: ApiErrorKind;
@@ -13,6 +16,8 @@ export class ApiRequestError extends Error {
   readonly correlationId?: string;
   readonly responseData?: unknown;
   readonly fieldErrors?: Record<string, string>;
+  readonly errorType?: RateLimitErrorType | string;
+  readonly retryAfterSeconds?: number;
 
   constructor({
     kind,
@@ -21,6 +26,8 @@ export class ApiRequestError extends Error {
     correlationId,
     responseData,
     fieldErrors,
+    errorType,
+    retryAfterSeconds,
   }: {
     kind: ApiErrorKind;
     message: string;
@@ -28,6 +35,8 @@ export class ApiRequestError extends Error {
     correlationId?: string;
     responseData?: unknown;
     fieldErrors?: Record<string, string>;
+    errorType?: RateLimitErrorType | string;
+    retryAfterSeconds?: number;
   }) {
     super(message);
     this.name = 'ApiRequestError';
@@ -36,6 +45,8 @@ export class ApiRequestError extends Error {
     this.correlationId = correlationId;
     this.responseData = responseData;
     this.fieldErrors = fieldErrors;
+    this.errorType = errorType;
+    this.retryAfterSeconds = retryAfterSeconds;
     Object.setPrototypeOf(this, ApiRequestError.prototype);
   }
 }
@@ -44,6 +55,8 @@ type ErrorPayload = {
   message?: string;
   statusCode?: number;
   correlationId?: string;
+  errorType?: string;
+  retryAfterSeconds?: number;
   errors?: Record<string, string | string[]>;
 };
 
@@ -78,7 +91,17 @@ export function normalizeApiError(error: unknown): ApiRequestError {
   let kind: ApiErrorKind = 'unknown';
   if (status === 400 || status === 422) kind = 'validation';
   if (status === 401) kind = 'invalid_credentials';
+  if (status === 429) kind = 'rate_limited';
   if (status >= 500) kind = 'server';
+
+  const retryAfterHeader = error.response.headers?.['retry-after'];
+  const parsedHeaderSeconds = retryAfterHeader ? Number.parseInt(String(retryAfterHeader), 10) : undefined;
+  const retryAfterSeconds =
+    typeof payload?.retryAfterSeconds === 'number'
+      ? payload.retryAfterSeconds
+      : Number.isFinite(parsedHeaderSeconds)
+      ? parsedHeaderSeconds
+      : undefined;
 
   const message = typeof payload === 'string'
     ? payload
@@ -91,5 +114,7 @@ export function normalizeApiError(error: unknown): ApiRequestError {
     correlationId: payload?.correlationId,
     responseData: payload,
     fieldErrors,
+    errorType: payload?.errorType,
+    retryAfterSeconds,
   });
 }

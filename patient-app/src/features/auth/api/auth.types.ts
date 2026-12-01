@@ -70,6 +70,14 @@ export type LogoutPayload = {
   refreshToken: string;
 };
 
+export type PortalLockdownStatus = {
+  isLocked: boolean;
+  isBlocked: boolean;
+  isCooldown: boolean;
+  secondsRemaining: number;
+  message?: string;
+};
+
 export type LoginResult =
   | {
       requiresOtp: true;

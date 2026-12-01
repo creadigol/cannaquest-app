@@ -7,6 +7,7 @@ import type {
   LoginResult,
   LogoutPayload,
   OtpSessionData,
+  PortalLockdownStatus,
   RefreshPayload,
   RegisterPayload,
   VerifyOtpPayload,
@@ -255,6 +256,24 @@ export async function resendOtp(payload: { otpSessionId: string; channel: 'email
 
 export async function forgotPassword(email: string): Promise<void> {
   await post<unknown, { email: string }>('/patient/v1/auth/forgot-password', { email });
+}
+
+export async function getLockdownStatus(): Promise<PortalLockdownStatus> {
+  try {
+    const response = await apiClient.get<ApiResponse<PortalLockdownStatus> | PortalLockdownStatus>(
+      '/patient/v1/auth/lockdown-status'
+    );
+    const body = response.data as ApiResponse<PortalLockdownStatus> | PortalLockdownStatus;
+    if (body && typeof body === 'object' && 'data' in body && body.data) {
+      return body.data;
+    }
+    if (body && typeof body === 'object' && 'isLocked' in body) {
+      return body as PortalLockdownStatus;
+    }
+    return { isLocked: false, isBlocked: false, isCooldown: false, secondsRemaining: 0 };
+  } catch {
+    return { isLocked: false, isBlocked: false, isCooldown: false, secondsRemaining: 0 };
+  }
 }
 
 export async function logout(payload: LogoutPayload) {

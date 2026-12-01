@@ -13,6 +13,7 @@ import { login, logout, refresh, register, verifyOtp } from './api/auth.api';
 import type { AuthSession, LoginPayload, LoginResult, RegisterPayload, VerifyOtpPayload } from './api/auth.types';
 
 let accessToken: string | null = null;
+let inMemoryRefreshToken: string | null = null;
 
 export function getAccessToken() {
   return accessToken;
@@ -44,10 +45,14 @@ export async function beginRegistration(payload: RegisterPayload) {
 
 export async function handleSuccessfulAuth(session: AuthSession) {
   setAccessToken(session.accessToken);
+  inMemoryRefreshToken = session.refreshToken;
   const rememberPref = await getRememberMePreference();
-  // If Remember Me is checked, store the refresh token for persistent automatic sign-in
+  // If Remember Me is checked, persist the refresh token in device-only SecureStore.
+  // Otherwise keep it in memory only so active sessions can rotate tokens without persisting across cold starts.
   if (rememberPref !== 'false') {
     await setRefreshToken(session.refreshToken);
+  } else {
+    await clearRefreshToken();
   }
   return session;
 }
@@ -62,6 +67,7 @@ export async function restoreSession() {
   const rememberPref = await getRememberMePreference();
   if (rememberPref === 'false') {
     // User chose not to be remembered; do not auto-restore session on next cold start
+    await clearRefreshToken();
     return null;
   }
 
@@ -71,6 +77,7 @@ export async function restoreSession() {
   try {
     const session = await refresh({ refreshToken: token });
     setAccessToken(session.accessToken);
+    inMemoryRefreshToken = session.refreshToken;
     await setRefreshToken(session.refreshToken);
     return session;
   } catch (error) {
@@ -80,17 +87,22 @@ export async function restoreSession() {
 }
 
 export async function refreshSession() {
-  const token = await getRefreshToken();
+  const token = inMemoryRefreshToken ?? (await getRefreshToken());
   if (!token) throw new Error('No refresh token is available.');
 
   const session = await refresh({ refreshToken: token });
   setAccessToken(session.accessToken);
-  await setRefreshToken(session.refreshToken);
+  inMemoryRefreshToken = session.refreshToken;
+
+  const rememberPref = await getRememberMePreference();
+  if (rememberPref !== 'false') {
+    await setRefreshToken(session.refreshToken);
+  }
   return session;
 }
 
 export async function signOut() {
-  const token = await getRefreshToken();
+  const token = inMemoryRefreshToken ?? (await getRefreshToken());
   try {
     if (token) await logout({ refreshToken: token });
   } finally {
@@ -100,6 +112,7 @@ export async function signOut() {
 
 export async function clearSession() {
   setAccessToken(null);
+  inMemoryRefreshToken = null;
   await clearRefreshToken();
   await clearRememberToken();
   await clearRememberMePreference();

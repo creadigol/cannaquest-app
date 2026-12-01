@@ -11,15 +11,21 @@ import { ApiRequestError } from '@/lib/api/api-error';
 import { useAuth } from '../auth.context';
 import type { AuthChannel } from '../api/auth.types';
 import { useLogin } from '../hooks/useLogin';
+import { useOtpRateLimit } from '../hooks/useOtpRateLimit';
 import { loginSchema, type LoginFormValues } from '../schemas/login.schema';
+import { OtpRateLimitBanner } from './OtpRateLimitBanner';
 
 export function LoginForm() {
   const router = useRouter();
   const { setPendingOtp, setAuthenticatedSession } = useAuth();
   const mutation = useLogin();
+  const rateLimit = useOtpRateLimit();
   const apiError = mutation.error instanceof ApiRequestError ? mutation.error : undefined;
   const invalidCredentials = apiError?.kind === 'invalid_credentials' ? apiError.message : undefined;
-  const generalError = apiError && apiError.kind !== 'invalid_credentials' ? apiError.message : undefined;
+  const generalError =
+    apiError && apiError.kind !== 'invalid_credentials' && apiError.kind !== 'rate_limited'
+      ? apiError.message
+      : undefined;
   const [remember, setRemember] = useState(true);
   const [channel, setChannel] = useState<AuthChannel>('email');
 
@@ -62,6 +68,9 @@ export function LoginForm() {
             needsPhone: result.needsPhone,
           });
           router.push('/(auth)/verify-otp' as Href);
+        },
+        onError: (err) => {
+          rateLimit.applyRateLimitError(err);
         },
       }
     );
@@ -129,8 +138,19 @@ export function LoginForm() {
       </View>
 
       <CheckboxRow checked={remember} label="Remember my login" onPress={() => setRemember((value) => !value)} />
-      <ErrorMessage message={generalError} />
-      <Button label="Sign In to Portal" loading={mutation.isPending} onPress={onSubmit} />
+      <OtpRateLimitBanner
+        isLocked={rateLimit.isLocked}
+        isBlocked={rateLimit.isBlocked}
+        secondsRemaining={rateLimit.secondsRemaining}
+        message={rateLimit.message}
+      />
+      <ErrorMessage message={!rateLimit.isLocked ? generalError : undefined} />
+      <Button
+        label={rateLimit.isLocked ? 'Please Wait…' : 'Sign In to Portal'}
+        disabled={rateLimit.isLocked}
+        loading={mutation.isPending}
+        onPress={onSubmit}
+      />
       <Text style={styles.note}>
         {channel === 'sms'
           ? 'If required, we’ll send your verification code via SMS.'
